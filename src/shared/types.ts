@@ -665,6 +665,10 @@ export type AppRPCSchema = {
 				params: { projectId: string };
 				response: Array<{ name: string; isRemote: boolean }>;
 			};
+			resolvePrBranch: {
+				params: { projectId: string; url: string };
+				response: { branch: string } | { error: string };
+			};
 		};
 		messages: {
 			taskUpdated: { projectId: string; task: Task };
