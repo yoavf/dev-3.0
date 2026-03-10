@@ -28,8 +28,19 @@ export function matchesBranchQuery(branchName: string, query: string): boolean {
 		if (words.some((w) => w.startsWith(token))) return true;
 		// Substring fallback for tokens containing "/" (e.g., "origin/dev")
 		if (token.includes("/") && nameLower.includes(token)) return true;
+		// Prefix match against branch name without origin/ prefix
+		// e.g., query "fix-auth" matches "origin/fix-auth-bug"
+		const stripped = nameLower.replace(/^origin\//, "");
+		if (stripped !== nameLower && stripped.startsWith(token)) return true;
 		return false;
 	});
+}
+
+const GITHUB_PR_URL_RE = /^https?:\/\/github\.com\/.+\/.+\/pull\/\d+/;
+
+/** Returns true if the input looks like a GitHub PR URL. */
+export function isGitHubPrUrl(input: string): boolean {
+	return GITHUB_PR_URL_RE.test(input.trim());
 }
 
 interface BranchSelectorProps {
@@ -48,6 +59,8 @@ function BranchSelector({ projectId, selectedBranch, onSelectBranch, reviewMode,
 	const [fetchingBranches, setFetchingBranches] = useState(false);
 	const [branchesLoaded, setBranchesLoaded] = useState(false);
 	const [branchSectionOpen, setBranchSectionOpen] = useState(false);
+	const [resolvingPr, setResolvingPr] = useState(false);
+	const [prError, setPrError] = useState<string | null>(null);
 	const branchInputRef = useRef<HTMLInputElement>(null);
 	const branchDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -74,6 +87,34 @@ function BranchSelector({ projectId, selectedBranch, onSelectBranch, reviewMode,
 			setFetchingBranches(false);
 		}
 	}, [projectId]);
+
+	const resolvePrUrl = useCallback(async (url: string) => {
+		setResolvingPr(true);
+		setPrError(null);
+		setBranchDropdownOpen(false);
+		try {
+			const result = await api.request.resolvePrBranch({ projectId, url: url.trim() });
+			if ("error" in result) {
+				setPrError(result.error);
+			} else {
+				onSelectBranch(result.branch);
+				setBranchQuery("");
+			}
+		} catch (err) {
+			setPrError(String(err));
+		} finally {
+			setResolvingPr(false);
+		}
+	}, [projectId, onSelectBranch]);
+
+	// Detect pasted PR URLs and auto-resolve
+	const handleInputChange = useCallback((value: string) => {
+		setBranchQuery(value);
+		setPrError(null);
+		if (isGitHubPrUrl(value)) {
+			resolvePrUrl(value);
+		}
+	}, [resolvePrUrl]);
 
 	const filteredBranches = branches.filter((b) =>
 		matchesBranchQuery(b.name, branchQuery),
@@ -106,7 +147,7 @@ function BranchSelector({ projectId, selectedBranch, onSelectBranch, reviewMode,
 				className="px-3 py-1.5 bg-elevated border border-edge rounded-lg text-fg-2 text-xs hover:bg-elevated-hover hover:border-edge-active transition-colors flex items-center gap-1.5"
 			>
 				<svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-					<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+					<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
 				</svg>
 				{t("createTask.useExistingBranch")}
 			</button>
@@ -126,6 +167,7 @@ function BranchSelector({ projectId, selectedBranch, onSelectBranch, reviewMode,
 							setBranchSectionOpen(false);
 							setBranchQuery("");
 							setBranchDropdownOpen(false);
+							setPrError(null);
 						}}
 						className="text-fg-muted text-xs hover:text-fg-3 transition-colors"
 					>
@@ -156,34 +198,59 @@ function BranchSelector({ projectId, selectedBranch, onSelectBranch, reviewMode,
 								</button>
 							</div>
 						) : (
-							<input
-								ref={branchInputRef}
-								type="text"
-								value={branchQuery}
-								onChange={(e) => setBranchQuery(e.target.value)}
-								onFocus={() => {
-									loadBranches();
-									setBranchDropdownOpen(true);
-								}}
-								placeholder={t("createTask.branchPlaceholder")}
-								className="w-full px-3 py-2 bg-elevated border border-edge-active rounded-xl text-fg text-sm placeholder-fg-muted outline-none focus:border-accent/50 transition-colors"
-							/>
+							<div className="relative">
+								<input
+									ref={branchInputRef}
+									type="text"
+									value={branchQuery}
+									onChange={(e) => handleInputChange(e.target.value)}
+									onFocus={() => {
+										loadBranches();
+										if (!resolvingPr) setBranchDropdownOpen(true);
+									}}
+									disabled={resolvingPr}
+									placeholder={t("createTask.branchPlaceholder")}
+									className="w-full px-3 py-2 bg-elevated border border-edge-active rounded-xl text-fg text-sm placeholder-fg-muted outline-none focus:border-accent/50 transition-colors disabled:opacity-60"
+								/>
+								{resolvingPr && (
+									<div className="absolute right-3 top-1/2 -translate-y-1/2">
+										<svg className="w-4 h-4 text-accent animate-spin" fill="none" viewBox="0 0 24 24">
+											<circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+											<path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+										</svg>
+									</div>
+								)}
+							</div>
 						)}
 					</div>
-					<button
-						type="button"
-						onClick={handleFetchBranches}
-						disabled={fetchingBranches}
-						className="px-3 py-2 bg-elevated border border-edge-active rounded-xl text-fg-2 text-xs font-medium hover:bg-elevated-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 flex items-center gap-1.5"
-					>
-						<svg className={`w-3.5 h-3.5 ${fetchingBranches ? "animate-spin" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
-							<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-						</svg>
-						{fetchingBranches ? t("createTask.branchFetching") : t("createTask.branchFetch")}
-					</button>
+					{!selectedBranch && !resolvingPr && (
+						<button
+							type="button"
+							onClick={handleFetchBranches}
+							disabled={fetchingBranches}
+							className="px-3 py-2 bg-elevated border border-edge-active rounded-xl text-fg-2 text-xs font-medium hover:bg-elevated-hover transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 flex items-center gap-1.5"
+						>
+							<svg className={`w-3.5 h-3.5 ${fetchingBranches ? "animate-spin" : ""}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+								<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+							</svg>
+							{fetchingBranches ? t("createTask.branchFetching") : t("createTask.branchFetch")}
+						</button>
+					)}
 				</div>
 
-				{branchDropdownOpen && !selectedBranch && (
+				{resolvingPr && (
+					<div className="mt-1 px-1 text-xs text-accent animate-pulse">
+						{t("createTask.resolvingPr")}
+					</div>
+				)}
+
+				{prError && (
+					<div className="mt-1 px-1 text-xs text-danger">
+						{t("createTask.prResolveError", { error: prError })}
+					</div>
+				)}
+
+				{branchDropdownOpen && !selectedBranch && !resolvingPr && (
 					<div className="absolute z-10 mt-1 w-full max-h-48 overflow-y-auto bg-overlay border border-edge rounded-xl shadow-lg">
 						{localBranches.length > 0 && (
 							<>

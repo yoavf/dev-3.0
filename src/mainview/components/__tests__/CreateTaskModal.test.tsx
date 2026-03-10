@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import CreateTaskModal from "../CreateTaskModal";
-import { splitBranchWords, matchesBranchQuery } from "../BranchSelector";
+import { splitBranchWords, matchesBranchQuery, isGitHubPrUrl } from "../BranchSelector";
 import { I18nProvider } from "../../i18n";
 import type { Project, Task } from "../../../shared/types";
 import type { AppAction } from "../../state";
@@ -294,17 +294,17 @@ describe("CreateTaskModal", () => {
 
 	it("branch section starts collapsed", () => {
 		renderModal();
-		expect(screen.getByText("Use existing branch")).toBeInTheDocument();
-		expect(screen.queryByPlaceholderText("Type to search branches...")).not.toBeInTheDocument();
+		expect(screen.getByText("Import branch")).toBeInTheDocument();
+		expect(screen.queryByPlaceholderText("Branch name or GitHub PR URL...")).not.toBeInTheDocument();
 	});
 
-	it("clicking 'Use existing branch' expands the selector", async () => {
+	it("clicking 'Import branch' expands the selector", async () => {
 		mockedApi.request.listBranches.mockResolvedValue([]);
 		renderModal();
 
-		await userEvent.click(screen.getByText("Use existing branch"));
+		await userEvent.click(screen.getByText("Import branch"));
 
-		expect(screen.getByPlaceholderText("Type to search branches...")).toBeInTheDocument();
+		expect(screen.getByPlaceholderText("Branch name or GitHub PR URL...")).toBeInTheDocument();
 	});
 
 	it("selecting a branch shows it as a chip", async () => {
@@ -314,8 +314,8 @@ describe("CreateTaskModal", () => {
 		]);
 		renderModal();
 
-		await userEvent.click(screen.getByText("Use existing branch"));
-		const input = screen.getByPlaceholderText("Type to search branches...");
+		await userEvent.click(screen.getByText("Import branch"));
+		const input = screen.getByPlaceholderText("Branch name or GitHub PR URL...");
 		await userEvent.click(input);
 
 		await waitFor(() => {
@@ -325,7 +325,7 @@ describe("CreateTaskModal", () => {
 
 		// Now the chip should be visible and the input should be gone
 		expect(screen.getByText("feature/login")).toBeInTheDocument();
-		expect(screen.queryByPlaceholderText("Type to search branches...")).not.toBeInTheDocument();
+		expect(screen.queryByPlaceholderText("Branch name or GitHub PR URL...")).not.toBeInTheDocument();
 	});
 
 	it("clearing selected branch returns to input", async () => {
@@ -334,8 +334,8 @@ describe("CreateTaskModal", () => {
 		]);
 		renderModal();
 
-		await userEvent.click(screen.getByText("Use existing branch"));
-		const input = screen.getByPlaceholderText("Type to search branches...");
+		await userEvent.click(screen.getByText("Import branch"));
+		const input = screen.getByPlaceholderText("Branch name or GitHub PR URL...");
 		await userEvent.click(input);
 
 		await waitFor(() => {
@@ -348,7 +348,7 @@ describe("CreateTaskModal", () => {
 		expect(clearButton).toBeTruthy();
 		await userEvent.click(clearButton!);
 
-		expect(screen.getByPlaceholderText("Type to search branches...")).toBeInTheDocument();
+		expect(screen.getByPlaceholderText("Branch name or GitHub PR URL...")).toBeInTheDocument();
 	});
 
 	it("passes existingBranch to createTask when a branch is selected", async () => {
@@ -360,8 +360,8 @@ describe("CreateTaskModal", () => {
 		renderModal({ dispatch, onClose });
 
 		// Expand branch selector and pick a branch
-		await userEvent.click(screen.getByText("Use existing branch"));
-		const input = screen.getByPlaceholderText("Type to search branches...");
+		await userEvent.click(screen.getByText("Import branch"));
+		const input = screen.getByPlaceholderText("Branch name or GitHub PR URL...");
 		await userEvent.click(input);
 		await waitFor(() => {
 			expect(screen.getByText("feature/login")).toBeInTheDocument();
@@ -405,7 +405,7 @@ describe("CreateTaskModal", () => {
 		]);
 		renderModal();
 
-		await userEvent.click(screen.getByText("Use existing branch"));
+		await userEvent.click(screen.getByText("Import branch"));
 		await userEvent.click(screen.getByText("Fetch"));
 
 		await waitFor(() => {
@@ -489,5 +489,31 @@ describe("matchesBranchQuery", () => {
 	it("matches partial word prefix", () => {
 		expect(matchesBranchQuery("feature/authentication", "auth")).toBe(true);
 		expect(matchesBranchQuery("feature/authentication", "feat")).toBe(true);
+	});
+
+	it("matches remote branch without origin/ prefix", () => {
+		expect(matchesBranchQuery("origin/fix-auth-bug", "fix-auth")).toBe(true);
+		expect(matchesBranchQuery("origin/fix-auth-bug", "fix-auth-bug")).toBe(true);
+		expect(matchesBranchQuery("origin/dev3/some-feature", "dev3/some")).toBe(true);
+	});
+
+	it("does not apply origin-strip matching to local branches", () => {
+		// Local branch "myFeatureBranch" — should not get the stripped prefix match
+		expect(matchesBranchQuery("myFeatureBranch", "e")).toBe(false);
+	});
+});
+
+describe("isGitHubPrUrl", () => {
+	it("recognizes valid GitHub PR URLs", () => {
+		expect(isGitHubPrUrl("https://github.com/owner/repo/pull/123")).toBe(true);
+		expect(isGitHubPrUrl("https://github.com/h0x91b/dev-3.0/pull/207")).toBe(true);
+		expect(isGitHubPrUrl("http://github.com/owner/repo/pull/1")).toBe(true);
+	});
+
+	it("rejects non-PR URLs", () => {
+		expect(isGitHubPrUrl("https://github.com/owner/repo")).toBe(false);
+		expect(isGitHubPrUrl("https://github.com/owner/repo/issues/123")).toBe(false);
+		expect(isGitHubPrUrl("fix-auth-bug")).toBe(false);
+		expect(isGitHubPrUrl("")).toBe(false);
 	});
 });

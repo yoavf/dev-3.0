@@ -2521,4 +2521,16 @@ export const handlers = {
 		return git.listBranches(project.path);
 	},
 
+	async resolvePrBranch(params: { projectId: string; url: string }): Promise<{ branch: string } | { error: string }> {
+		const project = await data.getProject(params.projectId);
+		const result = await git.run(
+			["gh", "pr", "view", params.url, "--json", "headRefName", "--jq", ".headRefName"],
+			project.path,
+		);
+		if (!result.ok || !result.stdout.trim()) {
+			return { error: result.stderr.trim() || "Could not resolve PR branch" };
+		}
+		return { branch: result.stdout.trim() };
+	},
+
 };
